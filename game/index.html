@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#10132b">
+  <meta name="theme-color" content="#111B3B">
   <meta name="description" content="A tiny word-recovery caper. Catch the vowels before the lantern burns out!">
   <title>Vowel Thief — a word recovery caper</title>
   <link rel="stylesheet" href="./src/style.css">
@@ -21,8 +21,8 @@
     <section id="start-screen" class="screen start-screen" aria-labelledby="start-title">
       <div class="intro-copy">
         <p class="eyebrow"><span class="eyebrow-line"></span> THE CASE OF THE MISSING A E I O U</p>
-        <h1 id="start-title">He took the<br><span>vowels.</span></h1>
-        <p class="intro-lede">A sneaky little word game. Put the vowels back before the lantern goes dark.</p>
+        <h1 id="start-title" class="start-title"><span class="title-lead">He took the</span><span class="title-vowels">vowels.</span></h1>
+        <p class="intro-lede">A sneaky little word game. Put the vowels back before the lantern goes dark. Longer words, faster clocks.</p>
         <button id="start-button" class="primary-button" type="button"><span>Start the heist</span><span class="button-arrow" aria-hidden="true">↗</span></button>
         <p class="start-footnote"><span class="keycap">ENTER</span> or tap to begin <span class="foot-divider">·</span> sound starts after your first move</p>
       </div>
@@ -49,15 +49,12 @@
         </div>
       </div>
 
-      <aside class="how-to" aria-labelledby="how-title">
-        <div class="how-heading"><span class="how-icon" aria-hidden="true">✦</span><h2 id="how-title">THE PLAN</h2><span class="how-rule"></span><span class="how-count">01 — 04</span></div>
+      <aside class="how-to" aria-label="How to play">
         <ol class="how-list">
-          <li><span class="step-num">01</span><span>Read the clue. Spot the stolen word.</span></li>
-          <li><span class="step-num">02</span><span>Type <b>A E I O U</b> in order, or tap a vowel.</span></li>
-          <li><span class="step-num">03</span><span>Right vowel? Lock it in. Wrong one? Lose a lantern.</span></li>
-          <li><span class="step-num">04</span><span>Beat the timer. Keep your streak alive for a bigger score.</span></li>
+          <li><span class="step-icon" aria-hidden="true">⌕</span><span>1 · Read the clue</span></li>
+          <li><span class="step-icon" aria-hidden="true">⌨</span><span>2 · Type A E I O U in order</span></li>
+          <li><span class="step-icon" aria-hidden="true">↵</span><span>3 · Right locks it in — wrong costs a lantern</span></li>
         </ol>
-        <div class="twist-note"><span class="twist-star">✦</span><span>THE TWIST</span><i></i><b>Longer words. Faster clocks.</b></div>
       </aside>
     </section>
 
@@ -92,13 +89,12 @@
         <button id="replay-button" class="primary-button" type="button"><span>Play again</span><span class="button-arrow" aria-hidden="true">↗</span></button>
       </div>
       <div class="results-card">
-        <div class="rank-stamp"><span>YOUR<br>RANK</span><b>✦</b></div>
-        <p class="result-caption">THE CITY CALLS YOU</p><h2 id="rank-title">WORD WARDEN</h2>
+        <div class="result-heading"><p class="result-caption">THE CITY CALLS YOU</p><div class="rank-stamp"><span>YOUR RANK</span><b aria-hidden="true">✦</b></div></div>
+        <h2 id="rank-title">WORD WARDEN</h2>
         <div class="result-score"><span>FINAL SCORE</span><strong id="end-score">00000</strong></div>
         <div class="result-stats"><div><span>WORDS RESTORED</span><strong id="end-words">0 <i>/ 10</i></strong></div><div><span>BEST STREAK</span><strong id="end-streak">×0</strong></div></div>
         <div class="result-lanterns"><span>STILL GLOWING</span><div id="end-lanterns" class="lantern-row" aria-label="Lanterns remaining"></div></div>
       </div>
-      <div class="end-thief" aria-hidden="true"><span class="mini-sack">A</span><span class="mini-mask"></span><span class="mini-eye"></span></div>
       <p class="end-signoff">NO VOWELS WERE HARMED IN THIS HEIST <span>✦</span></p>
     </section>
   </main>
