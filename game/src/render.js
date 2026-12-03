@@ -1,141 +1,132 @@
-// Drawing only: the world's state and the current screen in, pixels out. The 1280x720 playfield
-// is scaled to fit the window and centred, the margin filled with the backdrop colour. Flat
-// rectangles and circles, canvas text for the HUD and the panels. Text that holds a number is
-// rebuilt only when the number changes, so a frame allocates nothing.
-import { FIELD, FONT, LIVES, PALETTE } from './config.js';
-import { KIND_COIN } from './world.js';
+import { finishRound, MAX_LANTERNS, ROUND_LENGTH, VOWELS } from './game.js';
 
-export const SCREEN_TITLE = 'title';
-export const SCREEN_PLAY = 'play';
-export const SCREEN_PAUSED = 'paused';
-export const SCREEN_OVER = 'over';
+const $ = (id) => document.getElementById(id);
 
-/** The panel's width; its height grows with its lines: room for the title, the lines and the prompt. */
-const PANEL = { width: 600, top: 134, line: 34, bottom: 70 };
-const LIFE_SIZE = 20;
-const LIFE_GAP = 8;
-
-function cachedLabel(prefix) {
-  let value = -1;
-  let text = '';
-  return function label(next) {
-    if (next !== value) {
-      value = next;
-      text = prefix + next;
-    }
-    return text;
+/** Creates the DOM renderer only when called, so the game rules remain importable in Node. */
+export function createRenderer() {
+  const screens = {
+    start: $('start-screen'),
+    play: $('play-screen'),
+    end: $('end-screen'),
   };
-}
+  let renderedWord = '';
+  let tileNodes = [];
+  let previousFilled = 0;
 
-export function createRenderer(canvas) {
-  const context = canvas.getContext('2d');
-  const view = { scale: 1, x: 0, y: 0 };
-  const scoreLabel = cachedLabel('Score ');
-  const levelLabel = cachedLabel('Level ');
-  const finalLabel = cachedLabel('Score ');
-  const bestLabel = cachedLabel('Best ');
-
-  function resize() {
-    const ratio = window.devicePixelRatio || 1;
-    const width = Math.round(window.innerWidth * ratio);
-    const height = Math.round(window.innerHeight * ratio);
-    canvas.width = width;
-    canvas.height = height;
-    view.scale = Math.min(width / FIELD.width, height / FIELD.height);
-    view.x = (width - FIELD.width * view.scale) / 2;
-    view.y = (height - FIELD.height * view.scale) / 2;
+  function show(screen) {
+    for (const [name, element] of Object.entries(screens)) element.hidden = name !== screen;
+    document.body.dataset.screen = screen;
   }
 
-  const fonts = new Map();
-  function text(value, x, y, size, color, align) {
-    if (!fonts.has(size)) fonts.set(size, `${size}px ${FONT}`);
-    context.font = fonts.get(size);
-    context.fillStyle = color;
-    context.textAlign = align;
-    context.fillText(value, x, y);
-  }
+  function renderTiles(state) {
+    const word = state.word?.word ?? '';
+    const container = $('word-tiles');
+    if (word !== renderedWord) {
+      renderedWord = word;
+      tileNodes = [];
+      container.replaceChildren();
+      let vowelIndex = 0;
+      for (const letter of word) {
+        const tile = document.createElement('span');
+        tile.className = 'letter-tile';
+        tile.setAttribute('aria-hidden', 'true');
+        if (VOWELS.includes(letter)) {
+          tile.classList.add('is-blank');
+          tile.dataset.vowelIndex = String(vowelIndex);
+          vowelIndex += 1;
+        } else {
+          tile.textContent = letter;
+        }
+        tileNodes.push(tile);
+        container.append(tile);
+      }
+      previousFilled = 0;
+    }
 
-  function drawField(state) {
-    context.fillStyle = PALETTE.sky;
-    context.fillRect(0, 0, FIELD.width, FIELD.height);
-    context.fillStyle = PALETTE.ground;
-    context.fillRect(0, FIELD.groundY, FIELD.width, FIELD.height - FIELD.groundY);
-
-    const items = state.items;
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      if (!item.active) continue;
-      if (item.kind === KIND_COIN) {
-        context.fillStyle = PALETTE.coin;
-        context.beginPath();
-        context.arc(item.x + item.width / 2, item.y + item.height / 2, item.width / 2, 0, Math.PI * 2);
-        context.fill();
-      } else {
-        context.fillStyle = PALETTE.block;
-        context.fillRect(item.x, item.y, item.width, item.height);
+    let vowelIndex = 0;
+    const blanks = [];
+    for (let index = 0; index < word.length; index += 1) {
+      const letter = word[index];
+      if (!VOWELS.includes(letter)) continue;
+      const tile = tileNodes[index];
+      const isFilled = vowelIndex < state.filled.length;
+      tile.classList.toggle('is-blank', !isFilled);
+      tile.classList.toggle('is-revealed', isFilled);
+      tile.classList.toggle('is-current', !isFilled && vowelIndex === state.filled.length);
+      tile.classList.toggle('is-wrong', !isFilled && state.lastEvent === 'wrong' && vowelIndex === state.filled.length);
+      tile.textContent = isFilled ? state.filled[vowelIndex] : '';
+      if (!isFilled) blanks.push(tile);
+      vowelIndex += 1;
+    }
+    if (state.filled.length > previousFilled) {
+      const revealed = tileNodes.find((tile) => tile.dataset.vowelIndex === String(state.filled.length - 1));
+      if (revealed) {
+        revealed.classList.remove('just-revealed');
+        void revealed.offsetWidth;
+        revealed.classList.add('just-revealed');
       }
     }
+    previousFilled = state.filled.length;
+    container.setAttribute('aria-label', word ? `${word.length} letter word, ${blanks.length} vowels left` : 'Round finished');
+  }
 
-    const player = state.player;
-    // Blink while invulnerable after a hit: hidden on every other tenth of a second.
-    if (player.invulnerable === 0 || Math.floor(player.invulnerable * 10) % 2 === 1) {
-      context.fillStyle = PALETTE.player;
-      context.fillRect(player.x, player.y, player.width, player.height);
+  function renderHud(state) {
+    $('score-value').textContent = String(state.score).padStart(5, '0');
+    $('streak-value').textContent = String(state.streak);
+    $('word-number').textContent = `${Math.min(state.index + 1, ROUND_LENGTH)} / ${ROUND_LENGTH}`;
+    $('case-number').textContent = String(Math.min(state.index + 1, ROUND_LENGTH)).padStart(3, '0');
+    $('word-clue').textContent = state.word?.clue ?? 'Round complete';
+    $('play-message').textContent = state.message;
+    $('play-message').classList.toggle('is-good', state.lastEvent === 'correct');
+    $('play-message').classList.toggle('is-bad', state.lastEvent === 'wrong' || state.lastEvent === 'timeout');
+    const timerFill = $('timer-fill');
+    timerFill.style.width = `${Math.max(0, Math.min(100, state.timeLeft / state.timeMax * 100))}%`;
+    timerFill.classList.toggle('is-low', state.timeLeft / state.timeMax < 0.28);
+    $('timer-track').setAttribute('aria-valuenow', String(Math.round(state.timeLeft)));
+    $('timer-track').setAttribute('aria-valuemax', String(Math.round(state.timeMax)));
+    $('timer-text').textContent = `${state.timeLeft.toFixed(1)}s`;
+    $('timer-track').classList.toggle('is-low', state.timeLeft / state.timeMax < 0.28);
+
+    const lanterns = $('lanterns');
+    lanterns.replaceChildren();
+    for (let index = 0; index < MAX_LANTERNS; index += 1) {
+      const icon = document.createElement('span');
+      icon.className = `lantern${index < state.lanterns ? ' lit' : ' is-out'}`;
+      icon.setAttribute('aria-hidden', 'true');
+      lanterns.append(icon);
+    }
+    lanterns.setAttribute('aria-label', `${state.lanterns} of ${MAX_LANTERNS} lanterns remain`);
+  }
+
+  function renderEnd(state) {
+    const summary = finishRound(state);
+    $('end-score').textContent = summary.score.toLocaleString('en-US');
+    $('end-words').textContent = `${summary.recovered} / ${ROUND_LENGTH}`;
+    $('end-streak').textContent = `×${summary.bestStreak}`;
+    $('rank-title').textContent = summary.rank;
+    $('rank-message').textContent = summary.recovered === ROUND_LENGTH
+      ? 'Not a vowel left behind. The city will never be the same.'
+      : `${summary.recovered} words made it home. The next heist is yours.`;
+    const lanterns = $('end-lanterns');
+    lanterns.replaceChildren();
+    for (let index = 0; index < MAX_LANTERNS; index += 1) {
+      const icon = document.createElement('span');
+      icon.className = `lantern${index < summary.lanterns ? ' lit' : ' is-out'}`;
+      icon.setAttribute('aria-hidden', 'true');
+      lanterns.append(icon);
     }
   }
 
-  function drawHud(state) {
-    context.textBaseline = 'top';
-    text(scoreLabel(state.score), 24, 20, 28, PALETTE.text, 'left');
-    text(levelLabel(state.level), FIELD.width / 2, 20, 28, PALETTE.text, 'center');
-    const firstLife = FIELD.width - 24 - LIVES * (LIFE_SIZE + LIFE_GAP) + LIFE_GAP;
-    text('Lives', firstLife - 12, 20, 28, PALETTE.text, 'right');
-    for (let life = 0; life < LIVES; life += 1) {
-      context.fillStyle = life < state.lives ? PALETTE.player : PALETTE.ground;
-      context.fillRect(firstLife + life * (LIFE_SIZE + LIFE_GAP), 24, LIFE_SIZE, LIFE_SIZE);
-    }
-  }
-
-  function drawPanel(title, lines, prompt) {
-    const height = PANEL.top + lines.length * PANEL.line + PANEL.bottom;
-    const x = (FIELD.width - PANEL.width) / 2;
-    const y = (FIELD.height - height) / 2;
-    context.fillStyle = PALETTE.panel;
-    context.fillRect(x, y, PANEL.width, height);
-    context.textBaseline = 'alphabetic';
-    text(title, FIELD.width / 2, y + 78, 48, PALETTE.text, 'center');
-    for (let index = 0; index < lines.length; index += 1) {
-      text(lines[index], FIELD.width / 2, y + PANEL.top + index * PANEL.line, 22, PALETTE.muted, 'center');
-    }
-    text(prompt, FIELD.width / 2, y + height - 40, 24, PALETTE.coin, 'center');
-  }
-
-  const TITLE_LINES = ['Dodge the red blocks. Catch the gold coins.', 'Move with ← → or A D.  Pause with P.', ''];
-  const PAUSED_LINES = ['The blocks will wait for you.'];
-  const OVER_LINES = ['', ''];
-
-  /** Paint one frame: the field, then the HUD or a panel for the screen the game is on. */
-  function draw(state, screen, best) {
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.fillStyle = PALETTE.backdrop;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
-    drawField(state);
-    if (screen === SCREEN_TITLE) {
-      TITLE_LINES[2] = bestLabel(best);
-      drawPanel('Block Dodger', TITLE_LINES, 'Press Space or click to start');
-      return;
-    }
-    drawHud(state);
-    if (screen === SCREEN_PAUSED) drawPanel('Paused', PAUSED_LINES, 'Press P to resume');
-    else if (screen === SCREEN_OVER) {
-      OVER_LINES[0] = finalLabel(state.score);
-      OVER_LINES[1] = bestLabel(best);
-      drawPanel('Game over', OVER_LINES, 'Press Space or click to play again');
-    }
-  }
-
-  resize();
-  window.addEventListener('resize', resize);
-  return { draw };
+  return {
+    show,
+    renderPlay(state) {
+      renderTiles(state);
+      renderHud(state);
+      show('play');
+    },
+    renderEnd(state) {
+      renderEnd(state);
+      show('end');
+    },
+  };
 }

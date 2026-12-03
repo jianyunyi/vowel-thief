@@ -1,134 +1,141 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
-
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
-const MAX_FRAME = 0.25;
+import { createRound, submitVowel, tickRound, simulateFinish } from './game.js';
+import { createRenderer } from './render.js';
 
 const params = new URLSearchParams(window.location.search);
+const requestedSeed = Number.parseInt(params.get('seed') ?? '1', 10);
+const seed = Number.isFinite(requestedSeed) ? requestedSeed >>> 0 : 1;
 const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+const renderer = createRenderer();
+let state = null;
+let screen = 'start';
+let lastFrame = 0;
+let audioContext = null;
+let roundNumber = 0;
 
-const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
-
-function readBest() {
+function playChime(kind) {
+  if (shot) return;
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio) return;
   try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
+    audioContext ??= new Audio();
+    if (audioContext.state === 'suspended') audioContext.resume();
+    const now = audioContext.currentTime;
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(kind === 'correct' ? 660 : 210, now);
+    oscillator.frequency.exponentialRampToValueAtTime(kind === 'correct' ? 990 : 145, now + 0.11);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.055, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+    oscillator.start(now);
+    oscillator.stop(now + 0.17);
   } catch {
-    return 0;
+    // Audio is decorative; a browser without WebAudio can still play normally.
   }
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
-  }
-}
-
-function runShot(name) {
-  const scene = stageShot(name, world);
-  let painted = 0;
-  function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
-  }
-  requestAnimationFrame(paint);
-}
-
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
-
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startGame() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
-  }
-
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
-    }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
-    }
-  }
-
-  function step() {
-    if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
-      return;
-    }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
-        accumulator -= STEP;
-      }
-    } else {
-      accumulator = 0;
-    }
-    renderer.draw(world.state, screen, best);
-  }
-
-  // Leaving the tab pauses a running game rather than letting blocks fall unseen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    }
-  });
-
-  announce('Block Dodger. Press Space or click to start.');
+function startRound() {
+  state = createRound((seed + roundNumber) >>> 0);
+  roundNumber += 1;
+  screen = 'play';
+  lastFrame = 0;
+  renderer.renderPlay(state);
   requestAnimationFrame(frame);
 }
 
-if (shot) runShot(shot);
-else runGame();
+function finishIfNeeded() {
+  if (state?.status === 'playing') return false;
+  screen = 'end';
+  renderer.renderEnd(state);
+  return true;
+}
+
+function acceptVowel(vowel) {
+  if (screen !== 'play' || !state || state.status !== 'playing') return;
+  const expected = state.word.vowels[state.filled.length];
+  submitVowel(state, vowel);
+  if (String(vowel).toUpperCase() === expected) playChime('correct');
+  else if ('AEIOU'.includes(String(vowel).toUpperCase())) playChime('wrong');
+  renderer.renderPlay(state);
+  finishIfNeeded();
+}
+
+function frame(timestamp) {
+  if (screen !== 'play' || !state) return;
+  if (lastFrame !== 0) tickRound(state, Math.min((timestamp - lastFrame) / 1000, 0.1));
+  lastFrame = timestamp;
+  renderer.renderPlay(state);
+  if (!finishIfNeeded()) requestAnimationFrame(frame);
+}
+
+function stagePlayShot() {
+  const staged = createRound(seed);
+  while (staged.status === 'playing' && staged.index < 2) {
+    if (staged.index === 2) break;
+    const word = staged.word;
+    for (const vowel of word.vowels) {
+      tickRound(staged, 0.24);
+      submitVowel(staged, vowel);
+    }
+  }
+  // One deliberate miss followed by the last vowel of word three gives a real ×2
+  // streak on word four; its first correct answer becomes the requested ×3 moment.
+  for (const vowel of staged.word.vowels.slice(0, -1)) {
+    tickRound(staged, 0.24);
+    submitVowel(staged, vowel);
+  }
+  const lastThirdVowel = staged.word.vowels.at(-1);
+  tickRound(staged, 0.24);
+  submitVowel(staged, lastThirdVowel === 'A' ? 'E' : 'A');
+  tickRound(staged, 0.24);
+  submitVowel(staged, lastThirdVowel);
+  const half = Math.floor(staged.word.vowels.length / 2);
+  for (let index = 0; index < half; index += 1) {
+    tickRound(staged, 0.34);
+    submitVowel(staged, staged.word.vowels[index]);
+  }
+  return staged;
+}
+
+function runShot() {
+  document.body.classList.add('shot-mode');
+  if (shot === 'start') {
+    renderer.show('start');
+  } else if (shot === 'play') {
+    state = stagePlayShot();
+    screen = 'play';
+    renderer.renderPlay(state);
+  } else if (shot === 'end') {
+    state = simulateFinish(seed);
+    screen = 'end';
+    renderer.renderEnd(state);
+  } else {
+    renderer.show('start');
+  }
+  requestAnimationFrame(() => requestAnimationFrame(() => { window.__shotReady = true; }));
+}
+
+function setupControls() {
+  document.getElementById('start-button').addEventListener('click', startRound);
+  document.getElementById('replay-button').addEventListener('click', startRound);
+  document.getElementById('vowel-buttons').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-vowel]');
+    if (button) acceptVowel(button.dataset.vowel);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (/^[aeiou]$/i.test(event.key)) {
+      event.preventDefault();
+      acceptVowel(event.key);
+    } else if ((event.key === 'Enter' || event.key === ' ') && screen !== 'play') {
+      event.preventDefault();
+      startRound();
+    }
+  });
+}
+
+setupControls();
+if (shot) runShot();
+else renderer.show('start');
